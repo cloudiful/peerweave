@@ -1,10 +1,16 @@
 use super::transport::{PeerFrame, PeerReader, PeerWriter};
 use anyhow::{Result, ensure};
-use std::io::ErrorKind;
+use std::{
+    io::ErrorKind,
+    pin::Pin,
+    task::{Context, Poll, ready},
+    time::Duration,
+};
 use tokio::io::{
     self, AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader, ReadHalf, WriteHalf,
 };
-use tokio_serial::{SerialPortBuilderExt, SerialStream};
+use tokio::time::{Sleep, sleep};
+use tokio_serial::{SerialPort, SerialPortBuilderExt, SerialStream};
 
 const START: u8 = 0x7e;
 const END: u8 = 0x7f;
@@ -25,13 +31,70 @@ pub struct SerialWriter<T> {
     poisoned: bool,
 }
 
+pub struct NativeSerial {
+    stream: SerialStream,
+    retry: Option<Pin<Box<Sleep>>>,
+}
+
+impl AsyncRead for NativeSerial {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut io::ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.stream).poll_read(cx, buf)
+    }
+}
+
+impl AsyncWrite for NativeSerial {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.stream).poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        #[cfg(windows)]
+        ready!(Pin::new(&mut self.stream).poll_flush(cx))?;
+        loop {
+            if let Some(retry) = &mut self.retry {
+                ready!(retry.as_mut().poll(cx));
+            }
+            if self.stream.bytes_to_write()? == 0 {
+                self.retry = None;
+                return Poll::Ready(Ok(()));
+            }
+            self.retry = Some(Box::pin(sleep(Duration::from_millis(2))));
+        }
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.poll_flush(cx)
+    }
+}
+
 pub fn open(
     port: &str,
     baud: u32,
     max_frame_bytes: usize,
-) -> Result<(SerialReader<SerialStream>, SerialWriter<SerialStream>)> {
-    let io = tokio_serial::new(port, baud).open_native_async()?;
-    from_io(io, max_frame_bytes)
+) -> Result<(SerialReader<NativeSerial>, SerialWriter<NativeSerial>)> {
+    let stream = tokio_serial::new(port, baud).open_native_async()?;
+    from_serial(stream, max_frame_bytes)
+}
+
+pub fn from_serial(
+    stream: SerialStream,
+    max_frame_bytes: usize,
+) -> Result<(SerialReader<NativeSerial>, SerialWriter<NativeSerial>)> {
+    from_io(
+        NativeSerial {
+            stream,
+            retry: None,
+        },
+        max_frame_bytes,
+    )
 }
 
 pub fn from_io<T: AsyncRead + AsyncWrite + Send>(
