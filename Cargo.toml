@@ -4,6 +4,11 @@ version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
 
+[features]
+serial = ["dep:tokio-serial", "dep:crc32fast", "tokio/io-util"]
+
 [dependencies]
 anyhow = "1"
+crc32fast = { version = "1.5.6", optional = true }
+tokio-serial = { version = "5.5.0", default-features = false, optional = true }
 tokio = { version = "1", features = ["sync", "time"] }
