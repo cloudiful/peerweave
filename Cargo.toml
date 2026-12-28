@@ -1,14 +1,23 @@
 [package]
 name = "peerweave"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "Apache-2.0"
 
 [features]
+default = []
+network = ["tokio/net", "tokio/io-util"]
 serial = ["dep:tokio-serial", "dep:crc32fast", "tokio/io-util"]
+websocket = ["network", "dep:axum", "dep:tokio-tungstenite", "dep:futures-util"]
 
 [dependencies]
 anyhow = "1"
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "ws"], optional = true }
 crc32fast = { version = "1.5.6", optional = true }
+futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"], optional = true }
+tokio = { version = "1.55.1", features = ["macros", "rt", "sync", "time"] }
 tokio-serial = { version = "5.5.0", default-features = false, optional = true }
-tokio = { version = "1", features = ["sync", "time"] }
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "handshake"], optional = true }
+
+[dev-dependencies]
+tokio = { version = "1.55.1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "test-util", "time"] }

@@ -1,5 +1,15 @@
 use std::future::Future;
 
+#[cfg(feature = "network")]
+pub use crate::framed::{
+    FramedReader, FramedWriter, connect_tcp, framed_io, framed_split, from_tcp,
+};
+#[cfg(feature = "websocket")]
+pub use crate::websocket::{
+    AxumPeerReader, AxumPeerWriter, TungstenitePeerReader, TungstenitePeerWriter,
+    axum_peer_transport, tungstenite_peer_transport, websocket_config,
+};
+
 /// One frame of a peer link.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PeerFrame {
