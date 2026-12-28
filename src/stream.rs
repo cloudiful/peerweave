@@ -8,7 +8,8 @@ use std::{
 use tokio::sync::Notify;
 
 pub const MAX_PACKET: usize = 512 * 1024;
-const HEADER: usize = 16;
+pub const PACKET_HEADER_BYTES: usize = 16;
+const HEADER: usize = PACKET_HEADER_BYTES;
 const PREFIX: usize = 4;
 const WINDOW: usize = 8 * 1024 * 1024;
 
