@@ -6,7 +6,10 @@ pub type PeerResult<T> = Result<T, PeerError>;
 #[derive(Debug)]
 pub enum PeerError {
     Io(std::io::Error),
-    FrameTooLarge { size: usize, limit: usize },
+    FrameTooLarge {
+        size: usize,
+        limit: usize,
+    },
     InvalidFrame(String),
     Protocol(String),
     InvalidLimit(String),
@@ -21,11 +24,22 @@ pub enum PeerError {
     QueueFull,
     RequestLimit,
     UnknownPeer(String),
-    CapabilityDenied { capability: String },
-    ForwardDenied { target: String, capability: String },
+    CapabilityDenied {
+        capability: String,
+    },
+    ForwardDenied {
+        target: String,
+        capability: String,
+    },
     HandlerFailed,
-    Remote { code: u16, message: String },
-    Transport(String),
+    Remote {
+        code: u16,
+        message: String,
+    },
+    Transport {
+        operation: &'static str,
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
 }
 
 impl fmt::Display for PeerError {
@@ -59,8 +73,33 @@ impl fmt::Display for PeerError {
             Self::Remote { code, message } => {
                 write!(formatter, "remote error ({code}): {message}")
             }
-            Self::Transport(message) => write!(formatter, "transport error: {message}"),
+            Self::Transport { operation, source } => {
+                write!(formatter, "transport error during {operation}: {source}")
+            }
         }
+    }
+}
+
+impl PeerError {
+    pub fn operation(&self) -> Option<&'static str> {
+        match self {
+            Self::Transport { operation, .. } => Some(operation),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn transport(
+        operation: &'static str,
+        source: Box<dyn std::error::Error + Send + Sync>,
+    ) -> Self {
+        Self::Transport { operation, source }
+    }
+
+    pub(crate) fn from_anyhow(operation: &'static str, error: anyhow::Error) -> Self {
+        Self::transport(
+            operation,
+            error.reallocate_into_boxed_dyn_error_without_backtrace(),
+        )
     }
 }
 
@@ -68,6 +107,7 @@ impl std::error::Error for PeerError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Io(error) => Some(error),
+            Self::Transport { source, .. } => Some(source.as_ref()),
             _ => None,
         }
     }

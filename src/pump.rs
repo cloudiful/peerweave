@@ -66,8 +66,8 @@ impl StreamPumpConfig {
     }
 }
 
-fn transport_error(error: anyhow::Error) -> PeerError {
-    PeerError::Transport(error.to_string())
+fn transport_error(operation: &'static str, error: anyhow::Error) -> PeerError {
+    PeerError::from_anyhow(operation, error)
 }
 
 async fn receive_packet<R: PeerReader + Send, C: PacketCodec>(
@@ -81,7 +81,7 @@ async fn receive_packet<R: PeerReader + Send, C: PacketCodec>(
         _ = cancel.cancelled() => return Err(PeerError::Cancelled),
         result = timeout(idle_timeout, reader.recv()) => match result {
             Err(_) => return Err(PeerError::IdleTimeout(idle_timeout)),
-            Ok(Err(error)) => return Err(transport_error(error)),
+            Ok(Err(error)) => return Err(transport_error("pump read", error)),
             Ok(Ok(None)) => return Err(PeerError::Disconnected),
             Ok(Ok(Some(frame))) => frame,
         },
@@ -116,7 +116,10 @@ where
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())
                 .validate_inbound(&packet, offered)?;
-            stream.ingest(&packet).await.map_err(transport_error)?;
+            stream
+                .ingest(&packet)
+                .await
+                .map_err(|error| transport_error("pump read", error))?;
             hooks
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())
@@ -129,15 +132,21 @@ where
             let (packet, next) = tokio::select! {
                 biased;
                 _ = cancel.cancelled() => return Err(PeerError::Cancelled),
-                result = stream.packet(offset, config.packet_wait) => result.map_err(transport_error)?,
+                result = stream.packet(offset, config.packet_wait) => result.map_err(|error| transport_error("pump write", error))?,
             };
             let sent = packet.len().min(config.packet_limit);
             let end = next - (packet.len() - sent) as u64;
             offered.store(end, Ordering::Relaxed);
             let encoded = codec.encode(&packet[..sent])?;
             let write = async {
-                writer.send_binary(encoded).await.map_err(transport_error)?;
-                writer.flush().await.map_err(transport_error)
+                writer
+                    .send_binary(encoded)
+                    .await
+                    .map_err(|error| transport_error("pump write", error))?;
+                writer
+                    .flush()
+                    .await
+                    .map_err(|error| transport_error("pump flush", error))
             };
             tokio::select! {
                 biased;

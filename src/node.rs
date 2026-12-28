@@ -710,8 +710,8 @@ fn peer_health(connection: &PeerConnection) -> PeerHealth {
     }
 }
 
-fn transport_error(error: anyhow::Error) -> PeerError {
-    PeerError::Transport(error.to_string())
+fn transport_error(operation: &'static str, error: anyhow::Error) -> PeerError {
+    PeerError::from_anyhow(operation, error)
 }
 
 fn error_code(error: &PeerError) -> u16 {
@@ -1296,7 +1296,7 @@ async fn read_loop<R: PeerReader>(
             }
             result = timeout(node.limits.session_idle_timeout, reader.recv()) => match result {
                 Err(_) => return Err(PeerError::IdleTimeout(node.limits.session_idle_timeout)),
-                Ok(Err(error)) => return Err(transport_error(error)),
+                Ok(Err(error)) => return Err(transport_error("node read", error)),
                 Ok(Ok(None)) => return Err(PeerError::Disconnected),
                 Ok(Ok(Some(frame))) => frame,
             },
@@ -1343,8 +1343,14 @@ async fn write_binary<W: PeerWriter>(
     cancel: &Cancel,
 ) -> PeerResult<()> {
     let write = async {
-        writer.send_binary(bytes).await.map_err(transport_error)?;
-        writer.flush().await.map_err(transport_error)
+        writer
+            .send_binary(bytes)
+            .await
+            .map_err(|error| transport_error("node write", error))?;
+        writer
+            .flush()
+            .await
+            .map_err(|error| transport_error("node flush", error))
     };
     tokio::select! {
         biased;

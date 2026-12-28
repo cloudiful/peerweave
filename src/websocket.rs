@@ -70,6 +70,17 @@ fn check_message_len(len: usize, limits: WebSocketLimits) -> PeerResult<()> {
     Ok(())
 }
 
+fn axum_transport_error(operation: &'static str, error: axum::Error) -> PeerError {
+    PeerError::transport(operation, Box::new(error))
+}
+
+fn tungstenite_transport_error(
+    operation: &'static str,
+    error: tokio_tungstenite::tungstenite::Error,
+) -> PeerError {
+    PeerError::transport(operation, Box::new(error))
+}
+
 impl AxumPeerReader {
     pub async fn read_frame(&mut self) -> PeerResult<Option<PeerFrame>> {
         self.limits.validate()?;
@@ -77,7 +88,7 @@ impl AxumPeerReader {
             let Some(next) = self.reader.next().await else {
                 return Ok(None);
             };
-            let message = next.map_err(|error| PeerError::Transport(error.to_string()))?;
+            let message = next.map_err(|error| axum_transport_error("websocket read", error))?;
             match message {
                 AxumMessage::Text(text) => {
                     let value = text.as_str().to_string();
@@ -105,14 +116,14 @@ impl AxumPeerWriter {
                 self.writer
                     .send(AxumMessage::Text(text.into()))
                     .await
-                    .map_err(|error| PeerError::Transport(error.to_string()))
+                    .map_err(|error| axum_transport_error("websocket write", error))
             }
             PeerFrame::Binary(bytes) => {
                 check_message_len(bytes.len(), self.limits)?;
                 self.writer
                     .send(AxumMessage::Binary(bytes.into()))
                     .await
-                    .map_err(|error| PeerError::Transport(error.to_string()))
+                    .map_err(|error| axum_transport_error("websocket write", error))
             }
         }
     }
@@ -125,7 +136,7 @@ impl AxumPeerWriter {
         self.writer
             .flush()
             .await
-            .map_err(|error| PeerError::Transport(error.to_string()))
+            .map_err(|error| axum_transport_error("websocket flush", error))
     }
 }
 
@@ -155,7 +166,8 @@ where
             let Some(next) = self.reader.next().await else {
                 return Ok(None);
             };
-            let message = next.map_err(|error| PeerError::Transport(error.to_string()))?;
+            let message =
+                next.map_err(|error| tungstenite_transport_error("websocket read", error))?;
             match message {
                 WsMessage::Text(text) => {
                     let value = text.as_str().to_string();
@@ -186,14 +198,14 @@ where
                 self.writer
                     .send(WsMessage::Text(text.into()))
                     .await
-                    .map_err(|error| PeerError::Transport(error.to_string()))
+                    .map_err(|error| tungstenite_transport_error("websocket write", error))
             }
             PeerFrame::Binary(bytes) => {
                 check_message_len(bytes.len(), self.limits)?;
                 self.writer
                     .send(WsMessage::Binary(bytes.into()))
                     .await
-                    .map_err(|error| PeerError::Transport(error.to_string()))
+                    .map_err(|error| tungstenite_transport_error("websocket write", error))
             }
         }
     }
@@ -206,7 +218,7 @@ where
         self.writer
             .flush()
             .await
-            .map_err(|error| PeerError::Transport(error.to_string()))
+            .map_err(|error| tungstenite_transport_error("websocket flush", error))
     }
 }
 
